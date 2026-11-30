@@ -38,17 +38,24 @@ class Response:
 FetchFn = Callable[[str, Dict[str, str], str], Response]
 
 
+# Bodies are read in full up to this cap (1 MiB) so evidence is never
+# silently truncated mid-signature; CORS decisions only need headers,
+# but the stored body is evidence and must be complete.
+MAX_BODY_BYTES = 1_048_576
+
+
 def fetch(url: str, headers: Optional[Dict[str, str]] = None,
           method: str = "GET", timeout: int = 10) -> Response:
     """Default HTTP implementation built on urllib (no third-party deps)."""
     req = urllib.request.Request(url, headers=headers or {}, method=method)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            body = resp.read(4096).decode("utf-8", errors="replace")
+            body = resp.read(MAX_BODY_BYTES).decode("utf-8", errors="replace")
             return Response(status=resp.status,
                             headers=dict(resp.headers.items()), body=body)
     except urllib.error.HTTPError as exc:  # server answered with an error code
-        body = exc.read(4096).decode("utf-8", errors="replace") if exc.fp else ""
+        body = (exc.read(MAX_BODY_BYTES).decode("utf-8", errors="replace")
+                if exc.fp else "")
         hdrs = dict(exc.headers.items()) if exc.headers else {}
         return Response(status=exc.code, headers=hdrs, body=body)
     except Exception:  # unreachable host, TLS error, timeout, ...
@@ -217,7 +224,7 @@ def check_lookalike_origins(url: str, fetch_fn: FetchFn) -> Optional[Finding]:
     candidates = [
         f"https://{host}.attacker.example",   # target.com.attacker.tld
         f"https://attacker-{host}",           # attacker-target.com style
-        f"https://{host}attacker.example".replace("https://", "https://", 1),
+        f"https://{host}attacker.example",   # target.comattacker.example
     ]
     for origin in candidates:
         resp = fetch_fn(url, {"Origin": origin}, "GET")
@@ -279,6 +286,40 @@ def check_preflight(url: str, fetch_fn: FetchFn) -> Optional[Finding]:
     )
 
 
+def check_missing_vary_origin(url: str, fetch_fn: FetchFn) -> Optional[Finding]:
+    """Dynamic ACAO without Vary: Origin — a shared cache can store the
+    CORS response served to one Origin and replay it to another, so an
+    attacker origin can inherit a victim origin's trusted response
+    (cache poisoning). Only fires when the ACAO value actually varies
+    between two different Origins; a fixed allowlist needs no Vary."""
+    resp_a = fetch_fn(url, {"Origin": ATTACKER_ORIGIN}, "GET")
+    acao_a = _acao(resp_a)
+    if acao_a is None or acao_a == "*":
+        return None
+    resp_b = fetch_fn(url, {"Origin": "https://other.example"}, "GET")
+    if _acao(resp_b) == acao_a:
+        return None  # fixed allowlist: the response does not vary by Origin
+    vary = resp_a.header("Vary") or ""
+    if "origin" in {part.strip().lower() for part in vary.split(",")}:
+        return None
+    return Finding(
+        url=url, check="missing-vary-origin", severity="low",
+        title="Dynamic Access-Control-Allow-Origin without Vary: Origin",
+        detail=(
+            "The server returns a different Access-Control-Allow-Origin for "
+            "different Origin values but does not send Vary: Origin, so a "
+            "shared cache may store the response for one origin and serve "
+            "it to another."),
+        evidence={"request_origin": ATTACKER_ORIGIN,
+                  "access_control_allow_origin": acao_a,
+                  "vary": vary or "(absent)"},
+        remediation=(
+            "Send Vary: Origin on every response whose "
+            "Access-Control-Allow-Origin varies by request Origin, so caches "
+            "key the response per origin."),
+    )
+
+
 ALL_CHECKS = [
     check_reflected_origin,
     check_null_origin,
@@ -286,6 +327,7 @@ ALL_CHECKS = [
     check_subdomain_trust,
     check_lookalike_origins,
     check_preflight,
+    check_missing_vary_origin,
 ]
 
 

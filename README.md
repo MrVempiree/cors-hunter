@@ -8,13 +8,14 @@
 
 ## Features
 
-- **Six targeted checks** — no noisy generic probing:
+- **Seven targeted checks** — no noisy generic probing:
   - Arbitrary `Origin` reflection (critical when credentials are allowed)
   - Trusted `null` origin (sandboxed-iframe / redirect exploitation)
   - Wildcard `Access-Control-Allow-Origin: *`, escalated when combined with credentials
   - Whole-subdomain trust via suffix matching (one dangling subdomain = game over)
   - Lookalike-domain trust from substring/prefix `Origin` matching
   - Preflight (`OPTIONS`) reflection of arbitrary origins and headers
+  - Dynamic `Access-Control-Allow-Origin` without `Vary: Origin` (shared-cache poisoning risk)
 - **Severity with reasoning** — every finding explains *why* it matters, shows the request/response evidence, and gives concrete remediation.
 - **Three report formats** — terminal, JSON and Markdown.
 - **CI-friendly** — `--fail-on` exit codes let you gate pipelines on new CORS flaws.

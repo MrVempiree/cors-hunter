@@ -155,6 +155,53 @@ def test_preflight_strict_server_no_finding():
     assert scanner.check_preflight(URL, _fetch) is None
 
 
+# --- missing Vary: Origin ----------------------------------------------------
+
+def _vary_fetch(dynamic=True, vary=None):
+    """Fake fetch for the Vary check: ACAO is either reflected per-Origin
+    (dynamic) or a fixed allowlist value; Vary header is configurable."""
+    def _fetch(url, headers, method):
+        origin = headers.get("Origin", "")
+        acao = origin if dynamic else "https://app.example.com"
+        resp_headers = {"Access-Control-Allow-Origin": acao}
+        if vary is not None:
+            resp_headers["Vary"] = vary
+        return Response(status=200, headers=resp_headers, body="{}")
+    return _fetch
+
+
+def test_missing_vary_origin_dynamic_without_vary():
+    finding = scanner.check_missing_vary_origin(URL, _vary_fetch())
+    assert finding is not None
+    assert finding.check == "missing-vary-origin"
+    assert finding.severity == "low"
+
+
+def test_missing_vary_origin_ok_when_vary_present():
+    assert scanner.check_missing_vary_origin(
+        URL, _vary_fetch(vary="Origin, Accept-Encoding")) is None
+
+
+def test_missing_vary_origin_ok_for_fixed_allowlist():
+    assert scanner.check_missing_vary_origin(
+        URL, _vary_fetch(dynamic=False)) is None
+
+
+def test_missing_vary_origin_ok_for_wildcard():
+    assert scanner.check_missing_vary_origin(URL, make_fetch("*")) is None
+
+
+def test_lookalike_suffix_glued_domain_trusted():
+    # Only the third candidate (host + "attacker.example", no dot) is trusted.
+    def policy(origin):
+        if origin == f"https://api.example.comattacker.example":
+            return origin
+        return None
+    finding = scanner.check_lookalike_origins(URL, make_fetch(policy, "true"))
+    assert finding is not None
+    assert finding.check == "lookalike-origin"
+
+
 # --- aggregation --------------------------------------------------------------
 
 def test_scan_url_collects_and_sorts_findings():
@@ -192,3 +239,50 @@ def test_response_header_lookup_is_case_insensitive():
                     headers={"access-control-allow-origin": "*"})
     assert resp.header("Access-Control-Allow-Origin") == "*"
     assert resp.header("X-Missing") is None
+
+
+# --- lookalike candidates + fetch body ---------------------------------------
+
+def test_lookalike_probes_all_three_candidates():
+    """All three lookalike origins are actually requested, including the
+    suffix-glued one (target.comattacker.example) that previously carried
+    a no-op .replace() call."""
+    seen = []
+
+    def _fetch(url, headers, method):
+        seen.append(headers.get("Origin", ""))
+        return Response(status=200, headers={})
+
+    assert scanner.check_lookalike_origins(URL, _fetch) is None
+    assert seen == [
+        "https://api.example.com.attacker.example",
+        "https://attacker-api.example.com",
+        "https://api.example.comattacker.example",
+    ]
+
+
+def test_fetch_returns_body_beyond_4096_bytes(monkeypatch):
+    """fetch() used to read only 4096 bytes; a longer body is now returned
+    in full (up to the 1 MiB cap)."""
+    import urllib.request
+
+    long_body = b"x" * 10_000
+
+    class FakeResponse:
+        status = 200
+        headers = {}
+
+        def read(self, n=-1):
+            return long_body if n < 0 else long_body[:n]
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(urllib.request, "urlopen",
+                        lambda req, timeout=10: FakeResponse())
+    resp = scanner.fetch("https://api.example.com/data")
+    assert resp.status == 200
+    assert len(resp.body) == 10_000
