@@ -7,7 +7,7 @@ import sys
 from typing import List, Optional
 
 from . import report
-from .scanner import scan_urls
+from .scanner import TargetUnreachableError, scan_urls
 
 
 def load_targets(args: argparse.Namespace) -> List[str]:
@@ -49,20 +49,33 @@ def main(argv: Optional[List[str]] = None) -> int:
     if not targets:
         parser.error("no targets given (pass URLs or --file)")
 
-    findings = scan_urls(targets)
+    findings = []
+    unreachable: List[str] = []
+    try:
+        findings = scan_urls(targets)
+    except TargetUnreachableError as exc:
+        # Partial results survive on the exception; the scan is
+        # inconclusive for the dead target(s) — never "clean".
+        findings = exc.findings
+        unreachable = exc.urls
 
     if args.format == "json":
-        output = report.to_json(findings)
+        output = report.to_json(findings, unreachable)
     elif args.format == "markdown":
-        output = report.to_markdown(findings)
+        output = report.to_markdown(findings, unreachable)
     else:
-        output = report.to_terminal(findings)
+        output = report.to_terminal(findings, unreachable)
 
     if args.output:
         with open(args.output, "w", encoding="utf-8") as handle:
             handle.write(output + "\n")
     else:
         print(output)
+
+    if unreachable:
+        print("error: target(s) unreachable, scan inconclusive: "
+              + ", ".join(unreachable), file=sys.stderr)
+        return 2
 
     if args.fail_on == "never":
         return 0

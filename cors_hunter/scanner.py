@@ -19,6 +19,28 @@ ATTACKER_ORIGIN = "https://evil.attacker.example"
 SEVERITY_ORDER = {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
 
 
+class FetchError(Exception):
+    """Transport-level fetch failure: host unreachable, TLS error,
+    timeout, DNS failure, ... — the target never answered, so no CORS
+    verdict can be drawn from the request."""
+
+
+class TargetUnreachableError(FetchError):
+    """One or more scan targets never answered.
+
+    ``urls`` lists the unreachable targets; ``findings`` carries any
+    findings collected from the targets that *did* answer, so a
+    multi-target scan still reports partial results instead of
+    discarding them.
+    """
+
+    def __init__(self, urls: List[str], findings: Optional[List["Finding"]] = None):
+        super().__init__(
+            "target(s) unreachable, scan inconclusive: " + ", ".join(urls))
+        self.urls = list(urls)
+        self.findings: List["Finding"] = list(findings or [])
+
+
 @dataclass
 class Response:
     """Minimal HTTP response used by the scanner (headers case-insensitive)."""
@@ -34,7 +56,10 @@ class Response:
         return None
 
 
-# A fetch callable: (url, headers, method) -> Response
+# A fetch callable: (url, headers, method) -> Response.
+# It MUST raise FetchError on a transport failure (host unreachable,
+# TLS error, timeout, ...) instead of returning a dummy Response:
+# a target that never answered is inconclusive, never "clean".
 FetchFn = Callable[[str, Dict[str, str], str], Response]
 
 
@@ -58,8 +83,11 @@ def fetch(url: str, headers: Optional[Dict[str, str]] = None,
                 if exc.fp else "")
         hdrs = dict(exc.headers.items()) if exc.headers else {}
         return Response(status=exc.code, headers=hdrs, body=body)
-    except Exception:  # unreachable host, TLS error, timeout, ...
-        return Response(status=0, headers={}, body="")
+    except Exception as exc:  # unreachable host, TLS error, timeout, ...
+        # Never collapse a transport failure into an empty Response:
+        # that made dead targets look "clean". Callers treat this as
+        # an inconclusive scan, not a pass.
+        raise FetchError(f"{url}: {exc}") from exc
 
 
 @dataclass
@@ -332,25 +360,44 @@ ALL_CHECKS = [
 
 
 def scan_url(url: str, fetch_fn: Optional[FetchFn] = None) -> List[Finding]:
-    """Run every check against one URL and return findings, worst first."""
+    """Run every check against one URL and return findings, worst first.
+
+    Raises TargetUnreachableError if the target never answers — a dead
+    target is inconclusive, never an empty (clean) result.
+    """
     if fetch_fn is None:
         fetch_fn = fetch
     findings: List[Finding] = []
-    for check in ALL_CHECKS:
-        finding = check(url, fetch_fn)
-        if finding is not None:
-            findings.append(finding)
+    try:
+        for check in ALL_CHECKS:
+            finding = check(url, fetch_fn)
+            if finding is not None:
+                findings.append(finding)
+    except FetchError as exc:
+        raise TargetUnreachableError([url]) from exc
     findings.sort(key=lambda f: SEVERITY_ORDER[f.severity], reverse=True)
     return findings
 
 
 def scan_urls(urls: List[str],
               fetch_fn: Optional[FetchFn] = None) -> List[Finding]:
-    """Scan several URLs and return all findings, worst first."""
+    """Scan several URLs and return all findings, worst first.
+
+    Targets that answer are scanned normally; if any target is
+    unreachable, TargetUnreachableError is raised after the rest are
+    scanned, carrying the partial findings (``.findings``) and the
+    unreachable URLs (``.urls``) so callers can report both.
+    """
     if fetch_fn is None:
         fetch_fn = fetch
     findings: List[Finding] = []
+    unreachable: List[str] = []
     for url in urls:
-        findings.extend(scan_url(url, fetch_fn))
+        try:
+            findings.extend(scan_url(url, fetch_fn))
+        except TargetUnreachableError as exc:
+            unreachable.extend(exc.urls)
     findings.sort(key=lambda f: SEVERITY_ORDER[f.severity], reverse=True)
+    if unreachable:
+        raise TargetUnreachableError(unreachable, findings)
     return findings

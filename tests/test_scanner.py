@@ -286,3 +286,48 @@ def test_fetch_returns_body_beyond_4096_bytes(monkeypatch):
     resp = scanner.fetch("https://api.example.com/data")
     assert resp.status == 200
     assert len(resp.body) == 10_000
+
+
+# --- unreachable targets (CH-01 regression) ---------------------------------
+
+def test_fetch_raises_fetch_error_for_unreachable_host(monkeypatch):
+    """A transport failure (connection refused) must raise FetchError,
+    never a dummy empty Response: a dead target is inconclusive."""
+    import urllib.error
+    import urllib.request
+
+    def _refused(req, timeout=10):
+        raise urllib.error.URLError(
+            ConnectionRefusedError(111, "Connection refused"))
+
+    monkeypatch.setattr(urllib.request, "urlopen", _refused)
+    with pytest.raises(scanner.FetchError):
+        scanner.fetch("http://127.0.0.1:1/")
+
+
+def test_scan_url_raises_target_unreachable():
+    """scan_url on a host-down target raises instead of returning []."""
+    def _dead(url, headers, method):
+        raise scanner.FetchError("http://127.0.0.1:1/: connection refused")
+
+    with pytest.raises(scanner.TargetUnreachableError) as excinfo:
+        scanner.scan_url("http://127.0.0.1:1/", _dead)
+    assert excinfo.value.urls == ["http://127.0.0.1:1/"]
+
+
+def test_scan_urls_partial_failure_keeps_reachable_findings():
+    """A multi-target scan still reports findings from targets that
+    answer, and lists the unreachable one on the raised error."""
+    def _mixed(url, headers, method):
+        if "dead" in url:
+            raise scanner.FetchError(f"{url}: connection refused")
+        return Response(status=200, headers={
+            "Access-Control-Allow-Origin": headers.get("Origin", ""),
+            "Access-Control-Allow-Credentials": "true",
+        })
+
+    with pytest.raises(scanner.TargetUnreachableError) as excinfo:
+        scanner.scan_urls([URL, "https://dead.example.com/x"], _mixed)
+    assert excinfo.value.urls == ["https://dead.example.com/x"]
+    assert excinfo.value.findings  # findings from the live target survive
+    assert {f.url for f in excinfo.value.findings} == {URL}
