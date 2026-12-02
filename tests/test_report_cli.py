@@ -113,3 +113,61 @@ def test_cli_writes_output_file(monkeypatch, tmp_path):
 def test_cli_no_targets_errors():
     with pytest.raises(SystemExit):
         cli.main([])
+
+
+# --- unreachable targets (CH-01 regression) -----------------------------------
+
+def test_cli_unreachable_target_exit_nonzero(monkeypatch, capsys):
+    """CH-01: a host-down target must not report clean with exit 0."""
+    def _dead(url, headers, method):
+        raise scanner.FetchError(f"{url}: connection refused")
+
+    monkeypatch.setattr(scanner, "fetch", _dead)
+    code = cli.main(["http://127.0.0.1:1/"])
+    out = capsys.readouterr()
+    assert code == 2
+    assert "inconclusive" in out.out.lower()
+    assert "No CORS misconfigurations found" not in out.out
+    assert "127.0.0.1:1" in out.err
+
+
+def test_cli_unreachable_target_json_reports_inconclusive(monkeypatch, capsys):
+    def _dead(url, headers, method):
+        raise scanner.FetchError(f"{url}: connection refused")
+
+    monkeypatch.setattr(scanner, "fetch", _dead)
+    code = cli.main(["http://127.0.0.1:1/", "--format", "json"])
+    data = json.loads(capsys.readouterr().out)
+    assert code == 2
+    assert data["inconclusive"] is True
+    assert data["unreachable_targets"] == ["http://127.0.0.1:1/"]
+    assert data["findings"] == []
+
+
+def test_cli_mixed_reachable_and_unreachable(monkeypatch, capsys):
+    """One live target with a finding + one dead target: findings are
+    still reported, the dead target is flagged, exit code is 2."""
+    def _mixed(url, headers, method):
+        if "dead" in url:
+            raise scanner.FetchError(f"{url}: connection refused")
+        return reflect_fetch(url, headers, method)
+
+    monkeypatch.setattr(scanner, "fetch", _mixed)
+    code = cli.main([URL, "https://dead.example.com/x"])
+    out = capsys.readouterr().out
+    assert code == 2
+    assert "CRITICAL" in out
+    assert "inconclusive" in out.lower()
+
+
+def test_terminal_report_unreachable_is_not_clean():
+    out = report.to_terminal([], ["http://127.0.0.1:1/"])
+    assert "No CORS misconfigurations found" not in out
+    assert "inconclusive" in out.lower()
+    assert "127.0.0.1:1" in out
+
+
+def test_markdown_report_unreachable_section():
+    md = report.to_markdown([], ["http://127.0.0.1:1/"])
+    assert "Unreachable targets" in md
+    assert "127.0.0.1:1" in md

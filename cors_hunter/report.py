@@ -1,9 +1,14 @@
-"""Report rendering for cors-hunter: terminal, JSON and Markdown."""
+"""Report rendering for cors-hunter: terminal, JSON and Markdown.
+
+Every renderer accepts an optional ``unreachable`` list: targets that
+never answered. Those targets are inconclusive — they must never be
+reported as clean, so the renderers say so explicitly in each format.
+"""
 
 from __future__ import annotations
 
 import json
-from typing import List
+from typing import List, Optional
 
 from .scanner import Finding
 
@@ -16,19 +21,33 @@ SEVERITY_LABEL = {
 }
 
 
-def to_json(findings: List[Finding]) -> str:
+def to_json(findings: List[Finding],
+            unreachable: Optional[List[str]] = None) -> str:
     payload = {
         "tool": "cors-hunter",
         "findings_count": len(findings),
         "findings": [f.to_dict() for f in findings],
+        "unreachable_targets": list(unreachable or []),
+        "inconclusive": bool(unreachable),
     }
     return json.dumps(payload, indent=2)
 
 
-def to_markdown(findings: List[Finding]) -> str:
+def to_markdown(findings: List[Finding],
+                unreachable: Optional[List[str]] = None) -> str:
     lines = ["# cors-hunter report", ""]
+    if unreachable:
+        lines.append("## Unreachable targets (scan inconclusive)")
+        lines.append("")
+        for url in unreachable:
+            lines.append(f"- {url} — no verdict: the target never answered.")
+        lines.append("")
     if not findings:
-        lines.append("No CORS misconfigurations found.")
+        if unreachable:
+            lines.append("No CORS misconfigurations found on reachable "
+                         "targets.")
+        else:
+            lines.append("No CORS misconfigurations found.")
         return "\n".join(lines) + "\n"
     lines.append(f"**{len(findings)} finding(s)**")
     lines.append("")
@@ -45,7 +64,15 @@ def to_markdown(findings: List[Finding]) -> str:
     return "\n".join(lines)
 
 
-def to_terminal(findings: List[Finding]) -> str:
+def to_terminal(findings: List[Finding],
+                unreachable: Optional[List[str]] = None) -> str:
+    unreachable = list(unreachable or [])
+    if not findings and unreachable:
+        # Never print the "clean" line for a scan that never reached
+        # its target(s).
+        lines = ["[!] Scan inconclusive — target(s) unreachable, no verdict:"]
+        lines += [f"    {url}" for url in unreachable]
+        return "\n".join(lines)
     if not findings:
         return "[+] No CORS misconfigurations found."
     out = []
@@ -58,4 +85,7 @@ def to_terminal(findings: List[Finding]) -> str:
         out.append(f"    Fix:    {f.remediation}")
         out.append("")
     out.append(f"{len(findings)} finding(s) total.")
+    if unreachable:
+        out.append("[!] Scan inconclusive for unreachable target(s):")
+        out += [f"    {url}" for url in unreachable]
     return "\n".join(out)
