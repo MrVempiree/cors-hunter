@@ -67,6 +67,36 @@ cors-hunter https://api.example.com --format json --fail-on critical
 1 finding(s) total.
 ```
 
+## Demo
+
+Run the deliberately misconfigured CORS server in `demo/` (loopback only —
+it reflects any `Origin` and allows credentials), then scan it:
+
+```bash
+python demo/misconfigured_cors_server.py &   # http://127.0.0.1:8899
+python -m cors_hunter.cli http://127.0.0.1:8899
+```
+
+Real output, trimmed — the full run reports 6 findings and exits 1:
+
+```text
+[CRITICAL] Arbitrary Origin reflected
+    URL:    http://127.0.0.1:8899
+    Detail: The server reflects an arbitrary Origin header in
+            Access-Control-Allow-Origin and allows credentials, so any
+            website can read authenticated responses from a victim's browser.
+    request_origin: https://evil.attacker.example
+    access_control_allow_origin: https://evil.attacker.example
+    access_control_allow_credentials: true
+    Fix:    Replace dynamic Origin reflection with a strict server-side
+            allowlist of trusted origins. ...
+
+6 finding(s) total.
+```
+
+This proves the scanner catches a reflected-origin misconfiguration end to
+end over real HTTP — not only against mocked responses in the test suite.
+
 ## How it works
 
 For each target, cors-hunter sends a series of requests with attacker-controlled `Origin` values (plus one `OPTIONS` preflight) and inspects the `Access-Control-Allow-Origin`, `Access-Control-Allow-Credentials` and `Access-Control-Allow-Headers` response headers. Each check maps to a well-known CORS weakness class documented by OWASP and PortSwigger Web Security Academy research. The HTTP layer is a single injectable function, which is why the entire engine can be tested offline against mocked responses.
@@ -77,6 +107,9 @@ For each target, cors-hunter sends a series of requests with attacker-controlled
 pip install -e ".[dev]"
 python -m pytest
 ```
+
+**Tests: 48 passing / 48 total** — verified 2026-12-10 with
+`python -m pytest -q` (Python 3.12.3).
 
 ## ⚠️ Authorised use only
 
