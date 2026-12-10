@@ -108,6 +108,9 @@ pip install -e ".[dev]"
 python -m pytest
 ```
 
+**Tests: 48 passing / 48 total** — verified 2026-12-10 with
+`python -m pytest -q` (Python 3.12.3).
+
 ## ⚠️ Authorised use only
 
 cors-hunter is a security testing tool. Use it **only** on systems you own or have explicit, written permission to test (for example, an in-scope bug-bounty target). Unauthorised scanning may be illegal in your jurisdiction. The author accepts no liability for misuse.
