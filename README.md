@@ -108,7 +108,7 @@ pip install -e ".[dev]"
 python -m pytest
 ```
 
-**Tests: 48 passing / 48 total** — verified 2026-12-10 with
+**Tests: 51 passing / 51 total** — verified 2026-12-13 with
 `python -m pytest -q` (Python 3.12.3).
 
 ## ⚠️ Authorised use only
