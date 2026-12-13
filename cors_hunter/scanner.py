@@ -290,7 +290,8 @@ def check_preflight(url: str, fetch_fn: FetchFn) -> Optional[Finding]:
     acao = _acao(resp)
     acah = resp.header("Access-Control-Allow-Headers") or ""
     reflects_origin = acao == ATTACKER_ORIGIN
-    reflects_headers = "x-attacker-header" in acah.lower()
+    reflects_headers = ("x-attacker-header" in acah.lower()
+                        or acah.strip() == "*")
     if not (reflects_origin and reflects_headers):
         return None
     creds = _credentials_allowed(resp)
@@ -328,7 +329,8 @@ def check_missing_vary_origin(url: str, fetch_fn: FetchFn) -> Optional[Finding]:
     if _acao(resp_b) == acao_a:
         return None  # fixed allowlist: the response does not vary by Origin
     vary = resp_a.header("Vary") or ""
-    if "origin" in {part.strip().lower() for part in vary.split(",")}:
+    vary_parts = {part.strip().lower() for part in vary.split(",")}
+    if "origin" in vary_parts or "*" in vary_parts:
         return None
     return Finding(
         url=url, check="missing-vary-origin", severity="low",
@@ -374,7 +376,7 @@ def scan_url(url: str, fetch_fn: Optional[FetchFn] = None) -> List[Finding]:
             if finding is not None:
                 findings.append(finding)
     except FetchError as exc:
-        raise TargetUnreachableError([url]) from exc
+        raise TargetUnreachableError([url], findings) from exc
     findings.sort(key=lambda f: SEVERITY_ORDER[f.severity], reverse=True)
     return findings
 
@@ -397,6 +399,7 @@ def scan_urls(urls: List[str],
             findings.extend(scan_url(url, fetch_fn))
         except TargetUnreachableError as exc:
             unreachable.extend(exc.urls)
+            findings.extend(exc.findings)
     findings.sort(key=lambda f: SEVERITY_ORDER[f.severity], reverse=True)
     if unreachable:
         raise TargetUnreachableError(unreachable, findings)
