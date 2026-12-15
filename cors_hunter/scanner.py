@@ -69,6 +69,25 @@ FetchFn = Callable[[str, Dict[str, str], str], Response]
 MAX_BODY_BYTES = 1_048_576
 
 
+def _headers_dict(message) -> Dict[str, str]:
+    """Flatten an email.message.Message, JOINING duplicate headers.
+
+    dict(message.items()) silently keeps only the last duplicate, so a
+    response carrying two Access-Control-Allow-Origin headers (broken
+    middleware stacking -- a documented cors-hunter limitation) looked
+    like a single clean value. Joining with ", " is also how HTTP
+    list-headers are defined to combine, and it makes the duplication
+    visible to check_multiple_acao.
+    """
+    out: Dict[str, str] = {}
+    for key, value in message.items():
+        if key in out:
+            out[key] = out[key] + ", " + value
+        else:
+            out[key] = value
+    return out
+
+
 def fetch(url: str, headers: Optional[Dict[str, str]] = None,
           method: str = "GET", timeout: int = 10) -> Response:
     """Default HTTP implementation built on urllib (no third-party deps)."""
@@ -77,11 +96,11 @@ def fetch(url: str, headers: Optional[Dict[str, str]] = None,
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             body = resp.read(MAX_BODY_BYTES).decode("utf-8", errors="replace")
             return Response(status=resp.status,
-                            headers=dict(resp.headers.items()), body=body)
+                            headers=_headers_dict(resp.headers), body=body)
     except urllib.error.HTTPError as exc:  # server answered with an error code
         body = (exc.read(MAX_BODY_BYTES).decode("utf-8", errors="replace")
                 if exc.fp else "")
-        hdrs = dict(exc.headers.items()) if exc.headers else {}
+        hdrs = _headers_dict(exc.headers) if exc.headers else {}
         return Response(status=exc.code, headers=hdrs, body=body)
     except Exception as exc:  # unreachable host, TLS error, timeout, ...
         # Never collapse a transport failure into an empty Response:
@@ -350,6 +369,43 @@ def check_missing_vary_origin(url: str, fetch_fn: FetchFn) -> Optional[Finding]:
     )
 
 
+def check_multiple_acao(url: str, fetch_fn: FetchFn) -> Optional[Finding]:
+    """More than one ACAO value (comma-joined or space-separated).
+
+    The Fetch spec allows exactly one serialized origin (or "*"/"null")
+    in Access-Control-Allow-Origin; browsers reject multi-value ACAO
+    outright. Seeing one means two CORS layers are both writing the
+    header (app + proxy/framework middleware) -- the effective policy
+    is whichever layer a given client honours, which is exactly how a
+    strict app policy gets silently widened by a permissive edge rule.
+    """
+    resp = fetch_fn(url, {"Origin": ATTACKER_ORIGIN}, "GET")
+    acao = _acao(resp)
+    if not acao:
+        return None
+    values = [v for v in acao.replace(",", " ").split() if v]
+    if len(values) < 2:
+        return None
+    creds = _credentials_allowed(resp)
+    return Finding(
+        url=url, check="multiple-acao",
+        severity="medium" if creds else "low",
+        title="Multiple Access-Control-Allow-Origin values",
+        detail=(
+            f"The server returned {len(values)} ACAO values "
+            f"({acao!r}). Browsers reject multi-value ACAO, and the "
+            "duplication shows two CORS layers are writing the header "
+            "independently, so the effective policy is ambiguous."),
+        evidence={"request_origin": ATTACKER_ORIGIN,
+                  "access_control_allow_origin": acao,
+                  "access_control_allow_credentials": str(creds).lower()},
+        remediation=(
+            "Emit Access-Control-Allow-Origin from exactly one layer "
+            "(app or edge, not both) with a single allowlisted origin "
+            "value."),
+    )
+
+
 ALL_CHECKS = [
     check_reflected_origin,
     check_null_origin,
@@ -358,6 +414,7 @@ ALL_CHECKS = [
     check_lookalike_origins,
     check_preflight,
     check_missing_vary_origin,
+    check_multiple_acao,
 ]
 
 

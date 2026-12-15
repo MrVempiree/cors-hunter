@@ -8,7 +8,7 @@
 
 ## Features
 
-- **Seven targeted checks** — no noisy generic probing:
+- **Eight targeted checks** — no noisy generic probing:
   - Arbitrary `Origin` reflection (critical when credentials are allowed)
   - Trusted `null` origin (sandboxed-iframe / redirect exploitation)
   - Wildcard `Access-Control-Allow-Origin: *`, escalated when combined with credentials
@@ -108,7 +108,7 @@ pip install -e ".[dev]"
 python -m pytest
 ```
 
-**Tests: 51 passing / 51 total** — verified 2026-12-13 with
+**Tests: 57 passing / 57 total** — verified 2026-12-13 with
 `python -m pytest -q` (Python 3.12.3).
 
 ## ⚠️ Authorised use only
