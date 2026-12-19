@@ -1,0 +1,10 @@
+[package]
+name = "cors-hunter"
+version = "0.1.0"
+edition = "2021"
+description = "CORS misconfiguration scanner by Lavish Gangwar — reflected/null/wildcard origins, subdomain trust, broken preflights; single binary, zero cargo dependencies"
+license = "MIT"
+repository = "https://github.com/MrVempiree/cors-hunter"
+authors = ["Lavish Gangwar"]
+
+[dependencies]

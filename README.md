@@ -1,123 +1,81 @@
 # cors-hunter
 
-> A CORS misconfiguration scanner for authorised web security testing — finds reflected origins, trusted `null` origins, wildcard-with-credentials, subdomain trust and broken preflight handling, and explains exactly how to fix each one.
+> License: MIT · 14 tests passing · single binary, zero cargo dependencies.
 
-![CI](https://github.com/MrVempiree/cors-hunter/actions/workflows/ci.yml/badge.svg)
-![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
-![Python](https://img.shields.io/badge/python-3.9%2B-blue.svg)
+CORS misconfiguration scanner for authorised web security testing — finds
+reflected origins, trusted `null` origins, wildcard-with-credentials,
+subdomain/lookalike trust and broken preflight handling, and explains
+exactly how to fix each one. Rust edition of
+[cors-hunter](https://github.com/MrVempiree/cors-hunter) by Lavish Gangwar
+([MrVempiree](https://github.com/MrVempiree)).
+
+> **Authorised use only.** Use it **only** on systems you own or have
+> explicit, written permission to test (for example, an in-scope
+> bug-bounty target). Unauthorised scanning may be illegal in your
+> jurisdiction.
 
 ## Features
 
-- **Eight targeted checks** — no noisy generic probing:
-  - Arbitrary `Origin` reflection (critical when credentials are allowed)
-  - Trusted `null` origin (sandboxed-iframe / redirect exploitation)
-  - Wildcard `Access-Control-Allow-Origin: *`, escalated when combined with credentials
-  - Whole-subdomain trust via suffix matching (one dangling subdomain = game over)
-  - Lookalike-domain trust from substring/prefix `Origin` matching
-  - Preflight (`OPTIONS`) reflection of arbitrary origins and headers
-  - Dynamic `Access-Control-Allow-Origin` without `Vary: Origin` (shared-cache poisoning risk)
-- **Severity with reasoning** — every finding explains *why* it matters, shows the request/response evidence, and gives concrete remediation.
-- **Three report formats** — terminal, JSON and Markdown.
-- **CI-friendly** — `--fail-on` exit codes let you gate pipelines on new CORS flaws.
-- **Zero dependencies** — pure standard library; the detection engine is fully unit-tested with mocked HTTP.
+- **Eight targeted checks** — arbitrary `Origin` reflection (critical with
+  credentials), trusted `null` origin, wildcard `*` (escalated with
+  credentials), whole-subdomain trust, lookalike-domain trust, preflight
+  origin reflection, preflight header reflection, and dynamic
+  `Access-Control-Allow-Origin` without `Vary: Origin`. Duplicate
+  `Access-Control-Allow-Origin` headers are flagged too.
+- **Severity with reasoning** — every finding shows request/response
+  evidence and concrete remediation.
+- **Three report formats** — terminal, JSON and Markdown (`-o` to file).
+- **CI-friendly** — `--fail-on` exit codes (default `high`).
+- **Safe by design** — read-only GET/OPTIONS probes only, redirects not
+  followed, only absolute `http://`/`https://` targets accepted
+  (`file://` etc. refused before any request), duplicate targets
+  de-duplicated, `--timeout` per request, response body capped at 1 MiB.
+- **Zero cargo dependencies** — `http://` uses std TCP; `https://` uses
+  the system `curl` binary (argument array, never a shell) because the
+  Rust standard library has no TLS.
 
-## Installation
-
-```bash
-git clone https://github.com/MrVempiree/cors-hunter.git
-cd cors-hunter
-pip install .
-```
-
-Or run it in place:
+## Build & usage
 
 ```bash
-python -m cors_hunter.cli https://api.example.com
+cargo build --release
+./target/release/cors-hunter https://api.example.com/data
+./target/release/cors-hunter --file targets.txt --format markdown -o cors-report.md
+./target/release/cors-hunter https://api.example.com --format json --fail-on critical
 ```
 
-## Usage
+Exit codes: `0` = nothing at/above `--fail-on`, `1` = gate tripped,
+`2` = usage error.
 
-```bash
-# Single target
-cors-hunter https://api.example.com/data
+## Demo (illustrative)
 
-# Many targets from a file, Markdown report saved to disk
-cors-hunter --file targets.txt --format markdown -o cors-report.md
-
-# JSON for tooling, fail the pipeline only on critical findings
-cors-hunter https://api.example.com --format json --fail-on critical
-```
-
-## Sample output
+The transcript below is **illustrative** — it shows the shape of the
+output against a hypothetical API, not a real target:
 
 ```text
+$ cors-hunter https://api.example.com/data
 [CRITICAL] Arbitrary Origin reflected
     URL:    https://api.example.com/data
-    Detail: The server reflects an arbitrary Origin header in
-            Access-Control-Allow-Origin and allows credentials, so any
-            website can read authenticated responses from a victim's browser.
+    Detail: The server reflects an arbitrary Origin header in Access-Control-Allow-Origin and allows credentials, so any website can read authenticated responses from a victim's browser.
     request_origin: https://evil.attacker.example
     access_control_allow_origin: https://evil.attacker.example
     access_control_allow_credentials: true
-    Fix:    Replace dynamic Origin reflection with a strict server-side
-            allowlist of trusted origins. Never combine a reflected/wildcard
-            Access-Control-Allow-Origin with
-            Access-Control-Allow-Credentials: true.
+    Fix:    Replace dynamic Origin reflection with a strict server-side allowlist of trusted origins. ...
 
 1 finding(s) total.
+$ echo $?
+1
 ```
 
-## Demo
-
-Run the deliberately misconfigured CORS server in `demo/` (loopback only —
-it reflects any `Origin` and allows credentials), then scan it:
+## Tests
 
 ```bash
-python demo/misconfigured_cors_server.py &   # http://127.0.0.1:8899
-python -m cors_hunter.cli http://127.0.0.1:8899
+cargo test
 ```
 
-Real output, trimmed — the full run reports 6 findings and exits 1:
-
-```text
-[CRITICAL] Arbitrary Origin reflected
-    URL:    http://127.0.0.1:8899
-    Detail: The server reflects an arbitrary Origin header in
-            Access-Control-Allow-Origin and allows credentials, so any
-            website can read authenticated responses from a victim's browser.
-    request_origin: https://evil.attacker.example
-    access_control_allow_origin: https://evil.attacker.example
-    access_control_allow_credentials: true
-    Fix:    Replace dynamic Origin reflection with a strict server-side
-            allowlist of trusted origins. ...
-
-6 finding(s) total.
-```
-
-This proves the scanner catches a reflected-origin misconfiguration end to
-end over real HTTP — not only against mocked responses in the test suite.
-
-## How it works
-
-For each target, cors-hunter sends a series of requests with attacker-controlled `Origin` values (plus one `OPTIONS` preflight) and inspects the `Access-Control-Allow-Origin`, `Access-Control-Allow-Credentials` and `Access-Control-Allow-Headers` response headers. Each check maps to a well-known CORS weakness class documented by OWASP and PortSwigger Web Security Academy research. The HTTP layer is a single injectable function, which is why the entire engine can be tested offline against mocked responses. Only absolute `http://`/`https://` targets are accepted — `file://` and other schemes are refused before any request. Duplicate targets are de-duplicated, and `--timeout` sets the per-request timeout.
-
-## Development
-
-```bash
-pip install -e ".[dev]"
-python -m pytest
-```
-
-**Tests: 69 passing / 69 total** — verified 2026-12-19 with
-`python -m pytest -q` (Python 3.12.3).
-
-## ⚠️ Authorised use only
-
-cors-hunter is a security testing tool. Use it **only** on systems you own or have explicit, written permission to test (for example, an in-scope bug-bounty target). Unauthorised scanning may be illegal in your jurisdiction. The author accepts no liability for misuse.
-
-## Author
-
-Created by **Lavish Gangwar** ([MrVempiree](https://github.com/MrVempiree)) — Cybersecurity Researcher & Web Pentester.
+14 tests: every check against stubbed HTTP, URL/scheme validation,
+raw-response parsing (chunked bodies, duplicate headers), report
+rendering, and an end-to-end scan over real HTTP against a loopback
+misconfigured server. No external network calls.
 
 ## License
 
