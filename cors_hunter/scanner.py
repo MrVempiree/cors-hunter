@@ -25,6 +25,25 @@ class FetchError(Exception):
     verdict can be drawn from the request."""
 
 
+class InvalidTargetError(ValueError):
+    """Target URL is not a scannable http(s) URL.
+
+    Raised before any request is made. In particular file://, ftp://
+    and other urllib-supported schemes are refused: a CORS scanner must
+    never read local files or speak non-HTTP protocols.
+    """
+
+
+def validate_target_url(url: str) -> str:
+    """Return *url* if it is an absolute http(s) URL, else raise."""
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise InvalidTargetError(
+            f"invalid target {url!r}: only absolute http:// or "
+            "https:// URLs can be scanned")
+    return url
+
+
 class TargetUnreachableError(FetchError):
     """One or more scan targets never answered.
 
@@ -91,6 +110,7 @@ def _headers_dict(message) -> Dict[str, str]:
 def fetch(url: str, headers: Optional[Dict[str, str]] = None,
           method: str = "GET", timeout: int = 10) -> Response:
     """Default HTTP implementation built on urllib (no third-party deps)."""
+    validate_target_url(url)
     req = urllib.request.Request(url, headers=headers or {}, method=method)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -424,6 +444,7 @@ def scan_url(url: str, fetch_fn: Optional[FetchFn] = None) -> List[Finding]:
     Raises TargetUnreachableError if the target never answers — a dead
     target is inconclusive, never an empty (clean) result.
     """
+    validate_target_url(url)
     if fetch_fn is None:
         fetch_fn = fetch
     findings: List[Finding] = []

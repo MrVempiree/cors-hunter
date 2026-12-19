@@ -7,7 +7,9 @@ import sys
 from typing import List, Optional
 
 from . import report
-from .scanner import TargetUnreachableError, scan_urls
+from .scanner import (InvalidTargetError, TargetUnreachableError,
+                      fetch as default_fetch, scan_urls,
+                      validate_target_url)
 
 
 def load_targets(args: argparse.Namespace) -> List[str]:
@@ -18,7 +20,15 @@ def load_targets(args: argparse.Namespace) -> List[str]:
                 line = line.strip()
                 if line and not line.startswith("#"):
                     targets.append(line)
-    return targets
+    # De-duplicate, preserving order: scanning the same target twice
+    # only doubles requests and duplicate findings.
+    seen = set()
+    unique = []
+    for target in targets:
+        if target not in seen:
+            seen.add(target)
+            unique.append(target)
+    return unique
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -34,6 +44,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--format", choices=["terminal", "json", "markdown"],
                         default="terminal", help="Report format")
     parser.add_argument("-o", "--output", help="Write the report to a file")
+    parser.add_argument("--timeout", type=float, default=10,
+                        help="Per-request timeout in seconds (default: 10)")
     parser.add_argument("--fail-on", choices=["critical", "high", "medium",
                                               "low", "never"],
                         default="high",
@@ -45,14 +57,32 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Optional[List[str]] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    targets = load_targets(args)
+    if args.timeout <= 0:
+        parser.error("--timeout must be greater than 0")
+    try:
+        targets = load_targets(args)
+    except OSError as exc:
+        print(f"error: cannot read targets file: {exc}", file=sys.stderr)
+        return 2
     if not targets:
         parser.error("no targets given (pass URLs or --file)")
+    for target in targets:
+        try:
+            validate_target_url(target)
+        except InvalidTargetError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
 
     findings = []
     unreachable: List[str] = []
     try:
-        findings = scan_urls(targets)
+        # Default timeout keeps scanner.fetch (patchable in tests);
+        # a custom timeout wraps it.
+        fetch_fn = None
+        if args.timeout != 10:
+            fetch_fn = lambda url, headers, method: default_fetch(  # noqa: E731
+                url, headers, method, timeout=args.timeout)
+        findings = scan_urls(targets, fetch_fn=fetch_fn)
     except TargetUnreachableError as exc:
         # Partial results survive on the exception; the scan is
         # inconclusive for the dead target(s) — never "clean".
@@ -67,8 +97,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         output = report.to_terminal(findings, unreachable)
 
     if args.output:
-        with open(args.output, "w", encoding="utf-8") as handle:
-            handle.write(output + "\n")
+        try:
+            with open(args.output, "w", encoding="utf-8") as handle:
+                handle.write(output + "\n")
+        except OSError as exc:
+            print(f"error: cannot write {args.output}: {exc}",
+                  file=sys.stderr)
+            return 2
     else:
         print(output)
 

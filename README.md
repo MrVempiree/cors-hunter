@@ -99,7 +99,7 @@ end over real HTTP — not only against mocked responses in the test suite.
 
 ## How it works
 
-For each target, cors-hunter sends a series of requests with attacker-controlled `Origin` values (plus one `OPTIONS` preflight) and inspects the `Access-Control-Allow-Origin`, `Access-Control-Allow-Credentials` and `Access-Control-Allow-Headers` response headers. Each check maps to a well-known CORS weakness class documented by OWASP and PortSwigger Web Security Academy research. The HTTP layer is a single injectable function, which is why the entire engine can be tested offline against mocked responses.
+For each target, cors-hunter sends a series of requests with attacker-controlled `Origin` values (plus one `OPTIONS` preflight) and inspects the `Access-Control-Allow-Origin`, `Access-Control-Allow-Credentials` and `Access-Control-Allow-Headers` response headers. Each check maps to a well-known CORS weakness class documented by OWASP and PortSwigger Web Security Academy research. The HTTP layer is a single injectable function, which is why the entire engine can be tested offline against mocked responses. Only absolute `http://`/`https://` targets are accepted — `file://` and other schemes are refused before any request. Duplicate targets are de-duplicated, and `--timeout` sets the per-request timeout.
 
 ## Development
 
@@ -108,7 +108,7 @@ pip install -e ".[dev]"
 python -m pytest
 ```
 
-**Tests: 57 passing / 57 total** — verified 2026-12-13 with
+**Tests: 69 passing / 69 total** — verified 2026-12-19 with
 `python -m pytest -q` (Python 3.12.3).
 
 ## ⚠️ Authorised use only
