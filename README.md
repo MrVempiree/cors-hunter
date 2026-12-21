@@ -46,22 +46,25 @@ cargo build --release
 Exit codes: `0` = nothing at/above `--fail-on`, `1` = gate tripped,
 `2` = usage error.
 
-## Demo (illustrative)
+## Demo
 
-The transcript below is **illustrative** — it shows the shape of the
-output against a hypothetical API, not a real target:
+Real output captured on 2026-12-21 against a local test server on
+`127.0.0.1` that reflects any `Origin` with credentials (no external
+target was scanned), trimmed as marked:
 
 ```text
-$ cors-hunter https://api.example.com/data
+$ cargo run --quiet -- http://127.0.0.1:8766/data
 [CRITICAL] Arbitrary Origin reflected
-    URL:    https://api.example.com/data
+    URL:    http://127.0.0.1:8766/data
     Detail: The server reflects an arbitrary Origin header in Access-Control-Allow-Origin and allows credentials, so any website can read authenticated responses from a victim's browser.
     request_origin: https://evil.attacker.example
     access_control_allow_origin: https://evil.attacker.example
     access_control_allow_credentials: true
-    Fix:    Replace dynamic Origin reflection with a strict server-side allowlist of trusted origins. ...
+    Fix:    Replace dynamic Origin reflection with a strict server-side allowlist of trusted origins. Never combine a reflected/wildcard Access-Control-Allow-Origin with Access-Control-Allow-Credentials: true.
 
-1 finding(s) total.
+... (3 more findings trimmed: trusted null origin, preflight reflection, missing Vary: Origin)
+
+4 finding(s) total.
 $ echo $?
 1
 ```
