@@ -12,7 +12,16 @@ exactly how to fix each one. Rust edition of
 > **Authorised use only.** Use it **only** on systems you own or have
 > explicit, written permission to test (for example, an in-scope
 > bug-bounty target). Unauthorised scanning may be illegal in your
-> jurisdiction.
+> jurisdiction. See [Responsible use](#responsible-use).
+
+## Problem
+
+A single permissive CORS rule — a reflected `Origin`, a trusted `null`
+origin, or `*` combined with credentials — lets any website read
+authenticated API responses from a victim's browser. These
+misconfigurations are easy to ship and hard to spot by reading config.
+cors-hunter probes a live target with attacker-controlled origins and
+reports exactly which rule is broken and how to fix it.
 
 ## Features
 
@@ -34,10 +43,20 @@ exactly how to fix each one. Rust edition of
   the system `curl` binary (argument array, never a shell) because the
   Rust standard library has no TLS.
 
-## Build & usage
+## Install
+
+Requires a Rust toolchain (cargo); HTTPS targets also need the system
+`curl` binary. Zero cargo dependencies.
 
 ```bash
+git clone https://github.com/MrVempiree/cors-hunter.git
+cd cors-hunter
 cargo build --release
+```
+
+## Quick start
+
+```bash
 ./target/release/cors-hunter https://api.example.com/data
 ./target/release/cors-hunter --file targets.txt --format markdown -o cors-report.md
 ./target/release/cors-hunter https://api.example.com --format json --fail-on critical
@@ -46,7 +65,7 @@ cargo build --release
 Exit codes: `0` = nothing at/above `--fail-on`, `1` = gate tripped,
 `2` = usage error.
 
-## Demo
+## Example
 
 Real output captured on 2026-12-21 against a local test server on
 `127.0.0.1` that reflects any `Origin` with credentials (no external
@@ -79,6 +98,25 @@ cargo test
 raw-response parsing (chunked bodies, duplicate headers), report
 rendering, and an end-to-end scan over real HTTP against a loopback
 misconfigured server. No external network calls.
+
+## Limitations
+
+- CORS only: it checks `Access-Control-*` behaviour, not the rest of
+  your API's authorisation. A clean cors-hunter run does not mean the
+  API is safe.
+- `https://` targets are fetched through the system `curl` binary
+  (argument array, never a shell) because the Rust standard library
+  has no TLS; without `curl`, HTTPS targets cannot be scanned.
+- Read-only GET/OPTIONS probes with redirects not followed, so flaws
+  that only appear after a redirect or on write methods are out of
+  scope. Confirm findings manually before reporting.
+
+## Responsible use
+
+Use it **only** on systems you own or have explicit, written
+permission to test (for example, an in-scope bug-bounty target).
+Unauthorised scanning may be illegal in your jurisdiction. The author
+accepts no liability for misuse.
 
 ## License
 
